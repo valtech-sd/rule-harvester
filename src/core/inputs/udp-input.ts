@@ -5,6 +5,7 @@ import dgram, { RemoteInfo, Socket } from 'node:dgram';
 // Bring in rule-harvester dependencies
 import { IInputProvider, ILogger } from '../../types';
 import { ICoreUdpRequest } from '../types/udp-types';
+import { default as util } from 'util';
 
 // Export an interface to hold our provider options
 export interface ICoreInputUdpProviderOptions {
@@ -71,9 +72,9 @@ export default class CoreInputUdpProvider implements IInputProvider {
 
       // 2. If we are not already setup then loop over every configured port
       for (let p of this.udpPorts) {
-        // Configure then Start up a new instance of the Udp Bridge (note, this wires in the handler!)
+        // Configure then Start up a new instance of the Udp Bridge
         // 3. for every configured port create udp socket
-        let socket = dgram.createSocket('udp4', this.udpHandler);
+        let socket = dgram.createSocket('udp4');
         this.logger?.trace(
           `CoreInputUdp.registerHandler: Starting server on port ${p}`
         );
@@ -90,8 +91,19 @@ export default class CoreInputUdpProvider implements IInputProvider {
             `CoreInputUdp.registerHandler: Server listening on ${address.family} ${address.address}:${address.port}`
           );
         });
-        // 6. for every configured port setup message handler
-        socket.on('message', this.udpHandler.bind(this));
+        // 6. for every configured port setup message handler, error and drop handlers
+        socket.on('message', (msg: Buffer, rinfo: RemoteInfo) => {
+          this.udpHandler(msg, p, rinfo);
+        });
+
+        socket.on('error', (error) => {
+          this.logger?.error(`CoreInputUdp: UDP server error on port ${p}:`, error);
+        });
+
+        socket.on('drop', () => {
+          this.logger?.trace(`CoreInputUdp: Packet dropped on port ${p} due to full buffer`);
+        });
+
         // 7. for every configured port save the socket for later removal if we ever unregisterInput
         this.udpServer.push(socket);
       }
@@ -110,15 +122,19 @@ export default class CoreInputUdpProvider implements IInputProvider {
    * 2. Optionaly call inputContextCallback if it is defined to build a context
    * 3. Pass input facts and context to the rules engine
    */
-  async udpHandler(msg: Buffer, rinfo: RemoteInfo) {
+  async udpHandler(msg: Buffer, port: number, rinfo: RemoteInfo) {
     this.logger?.trace(`CoreInputUdp.udpHandler: Start`);
     try {
       //  1. Build input facts
       let input: ICoreUdpRequest = {
         body: msg.toString(),
         remoteInfo: rinfo,
+        port
       };
 
+      this.logger?.debug(
+        `CoreInputUdp.udpHandler - udpMessage: ${util.inspect(input)}`
+      );
       // And an object for our context
       let context: any = {};
 
