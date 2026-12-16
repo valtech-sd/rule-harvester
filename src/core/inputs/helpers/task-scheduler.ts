@@ -141,21 +141,27 @@ export default class TaskScheduler {
    * return undefined
    **/
   async stop() {
-    // Start the scheduler
     if (this.isStarted) {
-      this.logger?.debug('TaskScheduler -> start - Stopping all tasks');
+      this.logger?.debug('TaskScheduler -> stop - Stopping all tasks');
 
-      // Schedule the actual tasks
-      let allPromiseQueues = [];
-      for (let idx in this.taskList) {
-        this.taskList[idx]?.handle?.clear();
-        allPromiseQueues.push(this.taskList[idx].promiseQueue.onIdle());
-      }
-      // Wait for all tasks to complete
-      await Promise.all(allPromiseQueues);
+      // Clear every timer so no task fires again.
+      // Mark the scheduler stopped before waiting so a timer callback that is already
+      // loading p-queue does not queue new work while we drain.
       this.isStarted = false;
+      const runningTasks: Promise<void>[] = [];
+      for (const task of this.taskList) {
+        task.handle?.clear();
+        task.handle = null;
+        // promiseQueue is created the first time a task fires, so a task that has
+        // not fired yet has nothing to wait for.
+        if (task.promiseQueue) {
+          runningTasks.push(task.promiseQueue.onIdle());
+        }
+      }
+      // Wait for queued and running tasks to complete
+      await Promise.all(runningTasks);
     } else {
-      this.logger?.debug('TaskScheduler -> start - Tasks already stopped');
+      this.logger?.debug('TaskScheduler -> stop - Tasks already stopped');
     }
   }
 
@@ -193,8 +199,12 @@ export default class TaskScheduler {
       // NOTE: p-queue is a es module - To use esm within commonjs module, you have to do a dynamic import. Unfortunatly, dynamic
       // imports are converted to require in typescript. Eval is a work around to force this to use a dynamic import even within typescript
       const { default: PQueue } = await (eval('import("p-queue")') as Promise<
-        typeof import('p-queue')
+        typeof import('p-queue', { with: { 'resolution-mode': 'import' } })
       >);
+      // stop() may have run while p-queue was loading
+      if (!this.isStarted) {
+        return;
+      }
       task.promiseQueue = new PQueue({ concurrency: task.concurrency });
     }
     // Add task to the promise queue
