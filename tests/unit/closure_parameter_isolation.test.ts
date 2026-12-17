@@ -15,8 +15,8 @@ import RulesHarvester from "../../src";
  * mutations (directly, or after being assigned into facts) cannot leak into
  * the parsed corpus and accumulate across runs.
  *
- * Mirrors the bug fixed in uni-ipb PR #459 (createFactsConst shared-array
- * rule duplication).
+ * Mirrors a shared-array rule duplication bug seen in a downstream consumer
+ * whose closure stored a parameter literal into facts without cloning it.
  */
 describe("Closure parameter isolation", () => {
   // Sets a parameter value into facts WITHOUT cloning (like createFactsConst
